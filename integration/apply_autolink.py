@@ -9,6 +9,7 @@ auto = proj / "src/auto"
 main = proj / "src/main"
 assert (auto / "java/me/aap/fermata/auto/LauncherActivity.java").is_file()
 shutil.copyfile(here / "LauncherActivity.java", auto / "java/me/aap/fermata/auto/LauncherActivity.java")
+shutil.copyfile(here / "HubMediaActivity.java", auto / "java/me/aap/fermata/auto/HubMediaActivity.java")
 icon = main / "res/drawable/autolink_brand.xml"
 shutil.copyfile(here.parent / "app/src/main/res/drawable/ic_autolink.xml", icon)
 
@@ -32,6 +33,8 @@ pattern = r'\s*<service\s+android:name="me\.aap\.fermata\.auto\.MirrorServiceFS"
 new, count = re.subn(pattern, "", new, count=1)
 if count != 1:
     raise RuntimeError("Expected fullscreen service not found")
+assert new.count("</application>") == 1
+new = new.replace("</application>", '    <activity android:name="me.aap.fermata.auto.HubMediaActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />\n    </application>')
 am.write_text(new, encoding="utf-8")
 
 mm = main / "AndroidManifest.xml"

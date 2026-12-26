@@ -20,6 +20,9 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.net.Uri;
+import android.app.AlertDialog;
+import android.text.InputType;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -169,14 +172,13 @@ public final class LauncherActivity extends AppCompatActivity {
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView logo = label("AutoLink", 26, TEXT, true);
+        TextView logo = label("AutoLink Hub", 23, TEXT, true);
         logo.setTextDirection(View.TEXT_DIRECTION_LTR);
         titleRow.addView(logo, new LinearLayout.LayoutParams(0, dp(48), 1));
-        Button home = pill("تنظیمات موتور");
-        home.setOnClickListener(v -> {
-            try { startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
-            catch (ActivityNotFoundException e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-        });
+        Button home = pill("راهنما");
+        home.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("راهنمای اتصال")
+                .setMessage("در زمان توقف خودرو، USB را وصل کن و AutoLink Mirror را در Android Auto باز کن. دسترسی ضبط صفحه باید با رضایت تو فعال شود؛ برای کنترل لمس نیز ممکن است دسترسی Accessibility لازم باشد. اگر برنامه در منوی Android Auto دیده نشد، سازگاری نسخه باید بررسی شود.")
+                .setPositiveButton("متوجه شدم", null).show());
         titleRow.addView(home, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
         Button stop = pill("توقف میرور");
         stop.setOnClickListener(v -> { MirrorDisplay.close(); finish(); });
@@ -185,9 +187,37 @@ public final class LauncherActivity extends AppCompatActivity {
         titleRow.addView(stop, stopLp);
         root.addView(titleRow);
 
-        TextView status = label("لانچر اختصاصی AutoLink • موتور میرور Fermata 2.0.3", 12, MUTED, false);
+        TextView status = label("داشبورد رسانه و برنامه‌ها • میرور داخلی • فقط هنگام توقف", 12, MUTED, false);
         status.setPadding(0, dp(6), 0, dp(14));
         root.addView(status);
+
+        // Independent dashboard actions; do not reproduce OSHub's proprietary UI.
+        String[] labels = {"پلیر کامل", "فایل ویدیو یا صدا", "پخش لینک", "مرور وب"};
+        Runnable[] actions = {
+            () -> openFullPlayer(),
+            () -> openHubMedia(HubMediaActivity.CHOOSE_MEDIA),
+            () -> openHubMedia(HubMediaActivity.STREAM_MEDIA),
+            () -> showWebHub()
+        };
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 620;
+        int columns = wide ? 4 : 2;
+        for (int start = 0; start < labels.length; start += columns) {
+            LinearLayout quick = new LinearLayout(this);
+            quick.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = start; i < Math.min(start + columns, labels.length); i++) {
+                Button b = pill(labels[i]);
+                b.setContentDescription(labels[i]);
+                final Runnable action = actions[i];
+                b.setOnClickListener(v -> action.run());
+                b.setTextColor(CYAN);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
+                if (i > start) p.setMarginStart(dp(8));
+                quick.addView(b, p);
+            }
+            LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(-1, dp(48));
+            qp.bottomMargin = dp(8);
+            root.addView(quick, qp);
+        }
 
         LinearLayout filters = new LinearLayout(this);
         filters.setOrientation(LinearLayout.HORIZONTAL); filters.setGravity(Gravity.CENTER_VERTICAL);
@@ -254,6 +284,39 @@ public final class LauncherActivity extends AppCompatActivity {
         root.addView(foot);
         root.setFocusableInTouchMode(true);
         setContentView(root); root.requestFocus();
+    }
+
+    private void openFullPlayer() {
+        try { startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (ActivityNotFoundException e) { Toast.makeText(this, "پلیر در دسترس نیست", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void openHubMedia(String action) {
+        Intent intent = new Intent(this, HubMediaActivity.class).setAction(action);
+        startActivity(intent);
+    }
+
+    private void showWebHub() {
+        EditText url = new EditText(this);
+        url.setSingleLine(true);
+        url.setTextDirection(View.TEXT_DIRECTION_LTR);
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setHint("https://");
+        url.setText(prefs.getString("last_web_url", "https://"));
+        new AlertDialog.Builder(this).setTitle("مرور وب در حالت توقف")
+                .setMessage("نشانی سایت دلخواه را وارد کن؛ در مرورگر گوشی باز می‌شود.")
+                .setView(url)
+                .setNegativeButton("انصراف", null)
+                .setPositiveButton("باز کردن", (dialog, which) -> {
+                    Uri uri = HubMediaActivity.validNetworkUri(url.getText().toString());
+                    if (uri == null) {
+                        Toast.makeText(this, "نشانی معتبر HTTP یا HTTPS وارد کن", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    prefs.edit().putString("last_web_url", uri.toString()).apply();
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); MirrorDisplay.disableAccelRotation(); }
+                    catch (ActivityNotFoundException e) { Toast.makeText(this, "مرورگر روی گوشی پیدا نشد", Toast.LENGTH_SHORT).show(); }
+                }).show();
     }
 
     private void loadApps() {

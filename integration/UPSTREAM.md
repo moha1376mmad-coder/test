@@ -14,3 +14,7 @@ or bypass of vehicle-motion restrictions is implemented by the AutoLink overlay.
 The optional navigation-template fullscreen service is not registered by this overlay.
 A working standalone APK still depends on whether Android Auto 18.2 accepts the projection app.
 Use only while parked. The physical S20 FE + USB head unit must be tested independently.
+
+## AutoLink Hub 0.2 design
+
+Independent quick-action dashboard, local file/stream player, and URL entry for an installed browser. OSHub Player 2.3 was inspected only for high-level capability categories (dashboard, media, web, television); no OSHub code, proprietary artwork, streams, or interface assets are included or copied.

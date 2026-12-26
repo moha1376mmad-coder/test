@@ -11,3 +11,7 @@
 
 ## Safety
 Only use the mirroring feature when the vehicle is parked. Android Auto may block sideloaded projection apps, and protected Android surfaces cannot be guaranteed to mirror. No claim of head-unit compatibility is made until a physical test succeeds.
+
+## AutoLink Hub 0.2
+
+ترکیب موتور میرور Fermata با داشبورد مستقل AutoLink، الهام‌گرفته از دسته‌های عملکردی OSHub. دکمه‌های پلیر کامل، پخش فایل، پخش لینک مستقیم و مرور وب اضافه شده‌اند. هیچ کانال یا رسانه‌ای همراه برنامه نیست. لینک‌ها و فایل‌ها فقط با انتخاب کاربر باز می‌شوند. نسخه نسخه‌های 0.2 از بسته‌های آزمایشی 0.1 جدا هستند.
