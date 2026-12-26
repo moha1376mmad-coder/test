@@ -1,0 +1,80 @@
+name: AutoLink APK build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  launcher:
+    name: Phone launcher APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon :app:assembleDebug
+      - name: Verify and name APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/AutoLink-Launcher-0.1.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/AutoLink-Launcher-0.1.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/AutoLink-Launcher-0.1.apk | head -n 10
+          sha256sum dist/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoLink-Launcher-0.1-APK
+          path: dist/AutoLink-Launcher-0.1.apk
+          if-no-files-found: error
+  mirror:
+    name: Integrated mirror APK (arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned GPL projection engine
+        uses: actions/checkout@v4
+        with:
+          repository: AndreyPavlenko/Fermata
+          ref: e7e95d178dbf74995e215e01cb607668a9a0ca0f
+          path: upstream
+          submodules: recursive
+          persist-credentials: false
+      - run: python3 integration/apply_autolink.py upstream
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build AutoLink with projection engine
+        working-directory: upstream
+        env:
+          NO_GS: 'true'
+        run: |
+          chmod +x gradlew
+          ./gradlew fermata:packageAutoReleaseUniversalApk -PABI=arm64-v8a -PAPP_NAME=AutoLink -PAPP_ID_SFX=.autolink --build-cache
+      - name: Verify APK and publish
+        run: |
+          mkdir -p dist
+          cp upstream/fermata/build/outputs/apk_from_bundle/autoRelease/*.apk dist/AutoLink-Mirror-0.1-arm64.apk
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n1)"
+          "$apksigner" verify --verbose dist/AutoLink-Mirror-0.1-arm64.apk
+          "$aapt" dump badging dist/AutoLink-Mirror-0.1-arm64.apk | head -n 10
+          sha256sum dist/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoLink-Mirror-0.1-arm64-APK
+          path: dist/AutoLink-Mirror-0.1-arm64.apk
+          if-no-files-found: error

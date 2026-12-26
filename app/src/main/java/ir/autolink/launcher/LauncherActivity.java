@@ -1,0 +1,293 @@
+package ir.autolink.launcher;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/** Phone launcher only. Projection and remote input are supplied by an external mirroring app. */
+public final class LauncherActivity extends Activity {
+    private static final int BG = Color.rgb(11, 16, 24);
+    private static final int SURFACE = Color.rgb(22, 31, 44);
+    private static final int EDGE = Color.rgb(43, 56, 73);
+    private static final int TEXT = Color.rgb(243, 247, 251);
+    private static final int MUTED = Color.rgb(167, 182, 199);
+    private static final int CYAN = Color.rgb(113, 214, 223);
+
+    private final List<AppEntry> installed = new ArrayList<>();
+    private final List<AppEntry> visible = new ArrayList<>();
+    private final Set<String> favorites = new HashSet<>();
+    private SharedPreferences prefs;
+    private GridView grid;
+    private EditText search;
+    private TextView count;
+    private TextView empty;
+    private Button allButton, favoriteButton;
+    private AppAdapter adapter;
+    private boolean favoritesOnly = false;
+
+    private static final class AppEntry {
+        final String title, id, packageName;
+        final ComponentName component;
+        final Drawable icon;
+        AppEntry(String title, ComponentName component, Drawable icon) {
+            this.title = title;
+            this.component = component;
+            this.id = component.flattenToString();
+            this.packageName = component.getPackageName();
+            this.icon = icon;
+        }
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = getSharedPreferences("launcher", MODE_PRIVATE);
+        favorites.addAll(prefs.getStringSet("favorites", new HashSet<>()));
+        favoritesOnly = state != null && state.getBoolean("favoritesOnly");
+        buildUi();
+        if (state != null) search.setText(state.getString("search", ""));
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        loadApps();
+        filterApps();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("favoritesOnly", favoritesOnly);
+        out.putString("search", search.getText().toString());
+    }
+
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private GradientDrawable panel(int fill, int stroke, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(radius));
+        if (stroke != 0) d.setStroke(dp(1), stroke);
+        return d;
+    }
+
+    private TextView label(String text, int size, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(text); v.setTextColor(color); v.setTextSize(size);
+        if (bold) v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return v;
+    }
+
+    private Button pill(String text) {
+        Button b = new Button(this);
+        b.setAllCaps(false); b.setText(text); b.setTextSize(14);
+        b.setMinHeight(dp(48)); b.setMinimumHeight(dp(48));
+        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setTextColor(TEXT); b.setBackground(panel(SURFACE, EDGE, 13));
+        return b;
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        root.setPadding(dp(18), dp(12), dp(18), dp(12)); root.setBackgroundColor(BG);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView logo = label("AutoLink", 26, TEXT, true);
+        logo.setTextDirection(View.TEXT_DIRECTION_LTR);
+        titleRow.addView(logo, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button home = pill("تنظیم صفحه اصلی");
+        home.setOnClickListener(v -> {
+            try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
+            catch (ActivityNotFoundException e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+        });
+        titleRow.addView(home, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
+        root.addView(titleRow);
+
+        TextView status = label("لانچر گوشی • برای نمایش روی مانیتور، Fermata Mirror جداگانه لازم است", 12, MUTED, false);
+        status.setPadding(0, dp(6), 0, dp(14));
+        root.addView(status);
+
+        LinearLayout filters = new LinearLayout(this);
+        filters.setOrientation(LinearLayout.HORIZONTAL); filters.setGravity(Gravity.CENTER_VERTICAL);
+        allButton = pill("همه"); favoriteButton = pill("علاقه‌مندی‌ها");
+        allButton.setOnClickListener(v -> { favoritesOnly = false; filterApps(); });
+        favoriteButton.setOnClickListener(v -> { favoritesOnly = true; filterApps(); });
+        filters.addView(allButton, new LinearLayout.LayoutParams(0, dp(48), 1));
+        LinearLayout.LayoutParams favParams = new LinearLayout.LayoutParams(0, dp(48), 1);
+        favParams.setMarginStart(dp(8)); filters.addView(favoriteButton, favParams);
+        search = new EditText(this);
+        search.setSingleLine(); search.setTextColor(TEXT); search.setHintTextColor(MUTED);
+        search.setHint("جستجوی برنامه..."); search.setTextSize(15);
+        search.setPadding(dp(14), 0, dp(14), 0);
+        search.setBackground(panel(SURFACE, EDGE, 13));
+        if (getResources().getConfiguration().screenWidthDp >= 620) {
+            LinearLayout controls = new LinearLayout(this);
+            controls.setOrientation(LinearLayout.HORIZONTAL);
+            controls.addView(filters, new LinearLayout.LayoutParams(0, dp(48), 1));
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            sp.setMarginStart(dp(10)); controls.addView(search, sp);
+            root.addView(controls);
+        } else {
+            root.addView(filters);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, dp(48));
+            sp.topMargin = dp(10); root.addView(search, sp);
+        }
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { filterApps(); }
+            public void afterTextChanged(Editable s) {}
+        });
+
+        count = label("", 13, CYAN, false); count.setPadding(dp(2), dp(10), dp(2), dp(5));
+        root.addView(count);
+
+        FrameLayout content = new FrameLayout(this);
+        grid = new GridView(this);
+        grid.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        grid.setNumColumns(GridView.AUTO_FIT); grid.setColumnWidth(dp(126));
+        grid.setHorizontalSpacing(dp(9)); grid.setVerticalSpacing(dp(9));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH); grid.setClipToPadding(false);
+        grid.setPadding(0, dp(2), 0, dp(10));
+        grid.setSelector(android.R.color.transparent);
+        content.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+
+        empty = label("برنامه‌ای پیدا نشد", 17, MUTED, false);
+        empty.setGravity(Gravity.CENTER);
+        content.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        adapter = new AppAdapter(); grid.setAdapter(adapter);
+        grid.setOnItemClickListener((parent, view, pos, id) -> launch(visible.get(pos)));
+        grid.setOnItemLongClickListener((parent, view, pos, id) -> {
+            AppEntry e = visible.get(pos);
+            boolean added;
+            if (favorites.contains(e.id)) { favorites.remove(e.id); added = false; }
+            else { favorites.add(e.id); added = true; }
+            prefs.edit().putStringSet("favorites", new HashSet<>(favorites)).apply();
+            filterApps();
+            Toast.makeText(this, added ? "به علاقه‌مندی‌ها اضافه شد" : "از علاقه‌مندی‌ها حذف شد", Toast.LENGTH_SHORT).show();
+            return true;
+        });
+
+        TextView foot = label("لمس طولانی: افزودن یا حذف از علاقه‌مندی‌ها  •  فقط هنگام توقف خودرو", 12, MUTED, false);
+        root.addView(foot);
+        root.setFocusableInTouchMode(true);
+        setContentView(root); root.requestFocus();
+    }
+
+    private void loadApps() {
+        PackageManager pm = getPackageManager();
+        Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        installed.clear();
+        Set<String> seen = new HashSet<>();
+        for (ResolveInfo info : pm.queryIntentActivities(main, 0)) {
+            if (info.activityInfo == null || getPackageName().equals(info.activityInfo.packageName)) continue;
+            ComponentName component = new ComponentName(info.activityInfo.packageName, info.activityInfo.name);
+            if (!seen.add(component.flattenToString())) continue;
+            CharSequence title = info.loadLabel(pm);
+            installed.add(new AppEntry(title == null ? component.getPackageName() : title.toString(),
+                    component, info.loadIcon(pm)));
+        }
+        Collator collator = Collator.getInstance(Locale.getDefault());
+        installed.sort((a, b) -> collator.compare(a.title, b.title));
+    }
+
+    private void filterApps() {
+        if (adapter == null || search == null) return;
+        String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+        visible.clear();
+        for (AppEntry app : installed) {
+            if (favoritesOnly && !favorites.contains(app.id)) continue;
+            if (!q.isEmpty() && !app.title.toLowerCase(Locale.ROOT).contains(q) &&
+                    !app.packageName.toLowerCase(Locale.ROOT).contains(q)) continue;
+            visible.add(app);
+        }
+        count.setText(visible.size() + " برنامه");
+        empty.setText(favoritesOnly && q.isEmpty() ? "برنامه دلخواهت را با لمس طولانی اضافه کن" : "برنامه‌ای پیدا نشد");
+        empty.setVisibility(visible.isEmpty() ? View.VISIBLE : View.GONE);
+        grid.setVisibility(visible.isEmpty() ? View.GONE : View.VISIBLE);
+        allButton.setBackground(panel(favoritesOnly ? SURFACE : CYAN, favoritesOnly ? EDGE : 0, 13));
+        favoriteButton.setBackground(panel(favoritesOnly ? CYAN : SURFACE, favoritesOnly ? 0 : EDGE, 13));
+        allButton.setTextColor(favoritesOnly ? TEXT : BG);
+        favoriteButton.setTextColor(favoritesOnly ? BG : TEXT);
+        adapter.notifyDataSetChanged();
+    }
+
+    private void launch(AppEntry app) {
+        InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+        if (keyboard != null) keyboard.hideSoftInputFromWindow(search.getWindowToken(), 0);
+        Intent open = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try { startActivity(open); }
+        catch (ActivityNotFoundException | SecurityException error) {
+            Toast.makeText(this, "باز کردن این برنامه امکان‌پذیر نیست", Toast.LENGTH_SHORT).show();
+            loadApps(); filterApps();
+        }
+    }
+
+    private final class AppAdapter extends BaseAdapter {
+        public int getCount() { return visible.size(); }
+        public Object getItem(int position) { return visible.get(position); }
+        public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View reusable, ViewGroup parent) {
+            AppEntry item = visible.get(position);
+            boolean favorite = favorites.contains(item.id);
+            FrameLayout tile = new FrameLayout(LauncherActivity.this);
+            tile.setBackground(panel(SURFACE, favorite ? CYAN : EDGE, 15));
+            tile.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, dp(114)));
+            tile.setContentDescription(item.title + (favorite ? "، علاقه‌مندی" : ""));
+            LinearLayout inside = new LinearLayout(LauncherActivity.this);
+            inside.setOrientation(LinearLayout.VERTICAL); inside.setGravity(Gravity.CENTER);
+            inside.setPadding(dp(6), dp(8), dp(6), dp(7));
+            ImageView icon = new ImageView(LauncherActivity.this);
+            icon.setImageDrawable(item.icon); icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            inside.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            TextView name = label(item.title, 13, TEXT, true);
+            name.setGravity(Gravity.CENTER); name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(8); inside.addView(name, lp);
+            tile.addView(inside, new FrameLayout.LayoutParams(-1, -1));
+            if (favorite) {
+                TextView star = label("★", 14, CYAN, true);
+                FrameLayout.LayoutParams starParams = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.END);
+                star.setGravity(Gravity.CENTER); tile.addView(star, starParams);
+            }
+            return tile;
+        }
+    }
+}
