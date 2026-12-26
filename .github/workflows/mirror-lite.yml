@@ -1,0 +1,56 @@
+name: AutoLink Mirror Lite APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mirror-lite.yml'
+      - 'lite/**'
+permissions:
+  contents: read
+jobs:
+  mirror-lite:
+    name: AutoLink parked mirror (lightweight arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: AndreyPavlenko/Fermata
+          ref: e7e95d178dbf74995e215e01cb607668a9a0ca0f
+          path: upstream
+          submodules: recursive
+          persist-credentials: false
+      - run: |
+          python3 integration/apply_autolink.py upstream
+          python3 lite/prepare_lite.py upstream
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile stripped-down mirror prototype
+        working-directory: upstream
+        env:
+          NO_GS: 'true'
+        run: |
+          chmod +x gradlew
+          ./gradlew fermata:assembleAutoDebug -PABI=arm64-v8a -PAPP_NAME=AutoLink -PAPP_ID_SFX=.autolink.lite --build-cache
+      - name: Verify signed APK
+        run: |
+          mkdir -p dist
+          cp upstream/fermata/build/outputs/apk/auto/debug/*.apk dist/AutoLink-Mirror-Lite-0.1-arm64.apk
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n1)"
+          "$apksigner" verify --verbose dist/AutoLink-Mirror-Lite-0.1-arm64.apk
+          "$aapt" dump badging dist/AutoLink-Mirror-Lite-0.1-arm64.apk | head -n 10
+          sha256sum dist/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoLink-Mirror-Lite-0.1-arm64-APK
+          path: dist/AutoLink-Mirror-Lite-0.1-arm64.apk
+          if-no-files-found: error
